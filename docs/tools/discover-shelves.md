@@ -116,6 +116,8 @@ request on PortMaster-Info with it. Nothing is saved anywhere but this browser.
 .ds-entry-body .ds-discover { margin-top: 0.9rem; padding-top: 0.6rem; }
 .ds-entry-body .ds-shelf:last-child { margin-bottom: 0.2rem; }
 
+.ds-stale #dsPreview, .ds-stale .ds-json textarea, .ds-stale [data-slot="preview"], .ds-stale [data-slot="pill"] {
+  opacity: 0.55; transition: opacity 0.2s; }
 .ds-json textarea { font-family: 'Roboto Mono', monospace; font-size: 0.68rem; line-height: 1.5; min-height: 22rem; }
 .ds-warnings { font-size: 0.68rem; margin: 0.6rem 0 0; padding-left: 1.2rem; color: #ef8f00; }
 .ds-warnings:empty { display: none; }
@@ -492,6 +494,7 @@ themes).
   }
 
   function renderEntries() {
+    cancelPending();
     compute();
     const shelves = Array.isArray(data.shelves) ? data.shelves : [];
     els.entries.innerHTML = shelves.map((entry, index) => {
@@ -540,9 +543,31 @@ themes).
   }
 
   function refresh() {
+    cancelPending();
     compute();
     renderOutputs(true);
     saveDraft();
+  }
+
+  // Typing only changes the file; the shelves, previews and JSON catch up once typing stops for a few seconds
+  // (or the box loses focus), since working them all out on every key makes the page lag.
+  const TYPING_PAUSE = 4000;
+  let pending = null;
+
+  function cancelPending() {
+    if (pending) clearTimeout(pending);
+    pending = null;
+    document.body.classList.remove('ds-stale');
+  }
+
+  function refreshSoon() {
+    if (pending) clearTimeout(pending);
+    pending = setTimeout(refresh, TYPING_PAUSE);
+    document.body.classList.add('ds-stale');
+  }
+
+  function flushPending() {
+    if (pending) refresh();
   }
 
   // ---- Rendering: one shelf's form.
@@ -577,6 +602,10 @@ themes).
     return Array.isArray(entry.filters) ? entry.filters.join(', ') : (entry.filters === undefined ? '' : JSON.stringify(entry.filters));
   }
 
+  function idHelp(entry) {
+    return `Leave empty to make one from the name${entry.name ? ` (<code>${esc(DS.nameId(entry.name))}</code>)` : ''}.`;
+  }
+
   function entryForm(entry, index) {
     if (!isDict(entry)) {
       return `<p class="ds-note is-warn">This entry isn't a shelf (it's not an object). Delete it, or fix it in the text below.</p>`;
@@ -586,7 +615,7 @@ themes).
       <div class="form-group"><label>Kind</label><select data-act="kind">
         ${Object.entries(KINDS).map(([k, v]) => option(k, v.label, k === kind)).join('')}
       </select></div>
-      ${textField('id', 'Id', entry.id, `Leave empty to make one from the name${entry.name ? ` (<code>${esc(DS.nameId(entry.name))}</code>)` : ''}.`)}`;
+      ${textField('id', 'Id', entry.id, `<span data-slot="idhelp">${idHelp(entry)}</span>`)}`;
 
     if (kind !== 'genres') {
       html += textField('name', 'Name', entry.name) + textField('description', 'Description', entry.description);
@@ -809,24 +838,30 @@ themes).
       else if (key === 'min_ports') setKey(entry, key, target.value === '' ? undefined : Number(target.value));
       else if (key === 'porter') entry.porter = target.value;
       else setKey(entry, key, target.value);
-      if (key === 'field' || key === 'id' || key === 'name') {
-        // The help under the id and the rank-by notes change with these.
+      if (target.tagName === 'SELECT') {
+        // The rank-by notes change with the field.
         refreshForm(at);
+        refresh();
+        return;
       }
-      refresh();
+      if (key === 'name') {
+        const help = at.card.querySelector('[data-slot="idhelp"]');
+        if (help) help.innerHTML = idHelp(entry);
+      }
+      refreshSoon();
     } else if (target.dataset.gkey) {
       const genre = target.closest('[data-genre]').dataset.genre;
       if (!isDict(entry.genres[genre])) entry.genres[genre] = {};
       setKey(entry.genres[genre], target.dataset.gkey, target.value);
-      refresh();
+      refreshSoon();
     } else if (target.dataset.ckey) {
       const i = Number(target.closest('[data-cond]').dataset.cond);
       const condition = entry.requires[i];
       const slot = Number(target.dataset.ckey);
       condition[slot] = slot === 2 ? parseOperand(target.value, condition[1]) : target.value;
       if (slot === 1) condition[2] = parseOperand(operandText(condition[2]), condition[1]);
-      refresh();
       updateHolds(at.card, entry);
+      if (target.tagName === 'SELECT') refresh(); else refreshSoon();
     } else if (target.dataset.act === 'port-search') {
       suggest(target);
     }
@@ -891,6 +926,7 @@ themes).
 
   els.entries.addEventListener('click', event => {
     const button = event.target.closest('[data-act]');
+    if (button && button.tagName !== 'SELECT' && button.tagName !== 'INPUT') flushPending();
     if (!button || button.tagName === 'SELECT' || button.tagName === 'INPUT') return;
     const at = entryAt(button);
     if (!at) return;
@@ -1010,6 +1046,13 @@ themes).
   });
 
   els.entries.addEventListener('focusout', event => {
+    if (event.target.tagName === 'INPUT' && event.target.dataset.act !== 'port-search') {
+      // Leaving a box: catch up now, unless focus moved to another box of the same form (then keep typing fast).
+      setTimeout(() => {
+        const now = document.activeElement;
+        if (!(now && now.tagName === 'INPUT' && els.entries.contains(now))) flushPending();
+      }, 0);
+    }
     if (event.target.dataset && event.target.dataset.act === 'port-search') {
       const box = event.target.parentElement.querySelector('.ds-suggest');
       setTimeout(() => { box.hidden = true; }, 150);
@@ -1037,8 +1080,9 @@ themes).
 
   els.day.value = today();
   els.day.addEventListener('change', renderEntries);
-  els.mode.addEventListener('change', () => { compute(); renderOutputs(false); });
+  els.mode.addEventListener('change', () => { flushPending(); compute(); renderOutputs(false); });
 
+  els.json.addEventListener('focus', flushPending);
   els.json.addEventListener('input', () => {
     els.apply.disabled = els.json.value === fileText();
     els.jsonError.hidden = true;
