@@ -139,9 +139,10 @@ docs/                     Site content - everything here ends up on the site
   installation/           Player guides (install PortMaster, ports, runtimes, handhelds)
   contribute/             Porter and contributor docs (porting, engines, GUI, packaging)
   tools/                  Porter tools: JSON / README / gameinfo generators, cover maker, ...
+                          (also discover-shelves.md, the team's Discover Shelf Editor: by URL only)
   news/                   Blog: index.md, posts/, .authors.yml
   faq.md, community/      FAQ and community pages
-  javascripts/            Page scripts (port-page.js, tablesort.js)
+  javascripts/            Page scripts (port-page.js, tablesort.js, discover-shelves.js)
   assets/
     stylesheets/          All custom CSS
     images/               Logos, hero images (hero/), homepage images (home/)
@@ -152,6 +153,7 @@ mkdocs.yml                Site config: theme, nav menu, plugins, CSS list
 wrangler.jsonc            Cloudflare Worker config for the website
 worker/scheduled.js       Cron that triggers rebuilds (every 12h + after new port releases)
 workers/steam-api/        Separate Worker behind the Steam library check
+tests/                    discover_shelves_test.py (below)
 site/                     Build output (not committed)
 ```
 
@@ -160,6 +162,12 @@ The pages with real app logic are `games.md`, `port.md`, `porter.md`,
 JavaScript inside Markdown files, using Jinja template tags
 (`{{ ... }}`, `{% ... %}`) that `main.py` fills in at build time. The rest of
 the site is plain Markdown documentation.
+
+`tools/discover-shelves.md` edits PortMaster-Info's `discover_shelves.json` and
+previews the Discover screen. Its shelf logic, `javascripts/discover-shelves.js`,
+mirrors `tools/port_trends.py` in PortMaster-Info: when either changes, run
+`python3 tests/discover_shelves_test.py PATH/TO/PortMaster-Info/tools/port_trends.py`
+(needs node), which runs both on the same shelves and reports any difference.
 
 ## Where the data comes from
 
