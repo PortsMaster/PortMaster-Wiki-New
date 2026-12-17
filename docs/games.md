@@ -31,7 +31,9 @@ glightbox: false
 .md-header label.md-header__button[for="__search"] { display: none; }
 </style>
 
-{% macro port_card(port_key, weekly=false) %}
+{#- stat: what the card's download number counts - "d7" (the last 7 days),
+    "d30" (the last 30 days) from port_trends.json, or all-time. #}
+{% macro port_card(port_key, stat=none) %}
 {% set port = ports.ports[port_key] %}
 {% if port %}
 {% set port_id = port_key.replace('.zip', '') %}
@@ -55,11 +57,11 @@ glightbox: false
     {% endif %}
     <h3>{{ title }}</h3>
     <div class="card-stats">
-      {% if weekly and weekly_downloads is not none %}
-      {% set this_week = weekly_downloads[port_key] | default(0) %}
-      <span class="card-stat" title="Downloads in the last 7 days">
+      {% if stat in ('d7', 'd30') %}
+      {% set recent = trend_numbers.get(port_key, {}).get(stat, 0) %}
+      <span class="card-stat" title="Downloads in the last {{ 7 if stat == 'd7' else 30 }} days">
         <i class="bi bi-graph-up-arrow"></i>
-        {{ "{:,}".format(this_week) }} this week
+        {{ "{:,}".format(recent) }} {{ 'this week' if stat == 'd7' else 'this month' }}
       </span>
       {% else %}
       <span class="card-stat">
@@ -79,11 +81,11 @@ glightbox: false
 {# Unified carousel section: title (+ inline "See All") on the left, prev/next
    arrows on the right - one shared layout for every carousel, standalone or
    nested inside a category, so they all look and behave the same way. #}
-{% macro carousel_block(level, title, track_id, port_keys, weekly=false) %}
+{% macro carousel_block(level, title, track_id, port_keys, stat=none, description='', icon='') %}
 <div class="featured-group">
   <div class="carousel-section-header">
     <div class="carousel-section-title">
-      {% if level == 1 %}<h1>{{ title }}</h1>{% else %}<h2>{{ title }}</h2>{% endif %}
+      {% if level == 1 %}<h1>{% if icon %}<i class="bi {{ icon }}"></i> {% endif %}{{ title }}</h1>{% else %}<h2>{{ title }}</h2>{% endif %}
     </div>
     <div class="carousel-nav">
       <a href="../games/#browse" class="see-all-inline"><span class="sr-only">See All</span> <i class="bi bi-chevron-right"></i></a>
@@ -97,11 +99,23 @@ glightbox: false
       </div>
     </div>
   </div>
+  {% if description %}<p class="carousel-section-desc">{{ description }}</p>{% endif %}
   <div class="carousel-container">
     <div class="carousel-track" id="{{ track_id }}">
-      {% for port_key in port_keys %}{{ port_card(port_key, weekly) }}{% endfor %}
+      {% for port_key in port_keys %}{{ port_card(port_key, stat) }}{% endfor %}
     </div>
   </div>
+</div>
+{% endmacro %}
+
+{#- One Discover shelf from port_trends.json (see discover_shelf_rows in
+    main.py); the cards count the downloads its shelf ranks by. The Ready to
+    Run shelf keeps the grey spotlight box. #}
+{% macro shelf_block(shelf, number) %}
+{% set stat = 'd7' if shelf.field in ('trend', 'd7') else ('d30' if shelf.field in ('new', 'd30') else none) %}
+{% set is_rtr = 'rtr' in shelf.filters %}
+<div class="featured-category{% if is_rtr %} rtr-spotlight{% endif %}">
+  {{ carousel_block(1, shelf.name, 'shelfCarousel' ~ number, shelf.ports, stat, shelf.description, 'bi-lightning-charge-fill' if is_rtr else '') }}
 </div>
 {% endmacro %}
 
@@ -198,16 +212,6 @@ glightbox: false
 </div>
 {% endif %}
 
-{% set rtr_category = namespace(value=None) %}
-{% set other_categories = [] %}
-{% for category in featured_categories %}
-  {% if category.name == 'Ready to Run' and rtr_category.value is none %}
-    {% set rtr_category.value = category %}
-  {% else %}
-    {% set _ = other_categories.append(category) %}
-  {% endif %}
-{% endfor %}
-
 {% set recent_keys = [] %}
 {% set prev_month_ts = now().timestamp() - 2592000 %}
 {% set thirty_days_ago_str = now().fromtimestamp(prev_month_ts).strftime('%Y-%m-%d') %}
@@ -224,13 +228,13 @@ glightbox: false
   {{ carousel_block(1, 'Recently Added Ports', 'recentPortsCarousel', recent_keys) }}
 </div>
 
-<div class="featured-category">
-  {% if weekly_downloads is not none %}
-  {{ carousel_block(1, 'Popular', 'popularPortsCarousel', sorted_orders['trending'][:20], true) }}
-  {% else %}
-  {{ carousel_block(1, 'Popular Ports', 'popularPortsCarousel', sorted_orders['downloads'][:20]) }}
-  {% endif %}
-</div>
+{#- The shelves come in discover_shelves.json's order. The first few go above
+    the genre tiles and the rest below, so the tiles still break up the
+    run of carousels. #}
+{% set shelves_above_genres = 3 %}
+{% for shelf in discover_shelves[:shelves_above_genres] %}
+{{ shelf_block(shelf, loop.index) }}
+{% endfor %}
 
 {# A grid of image tiles, not another card carousel - a deliberate change
    of format partway down Discover so the page doesn't read as one long
@@ -257,33 +261,8 @@ glightbox: false
   </div>
 </div>
 
-{% if rtr_category.value %}
-<div class="featured-category rtr-spotlight">
-  <div class="featured-category-header">
-    <h1><i class="bi bi-lightning-charge-fill"></i> {{ rtr_category.value.name }}</h1>
-    {% if rtr_category.value.description %}<p>{{ rtr_category.value.description }}</p>{% endif %}
-  </div>
-
-  {% for group in rtr_category.value.groups %}
-  {% set track_id = 'carousel-rtr-' ~ loop.index %}
-  {{ carousel_block(2, group.name, track_id, group.ports) }}
-  {% endfor %}
-</div>
-{% endif %}
-
-{% for category in other_categories %}
-{% set cat_index = loop.index %}
-<div class="featured-category">
-  <div class="featured-category-header">
-    <h1>{{ category.name }}</h1>
-    {% if category.description %}<p>{{ category.description }}</p>{% endif %}
-  </div>
-
-  {% for group in category.groups %}
-  {% set track_id = 'carousel-' ~ cat_index ~ '-' ~ loop.index %}
-  {{ carousel_block(2, group.name, track_id, group.ports) }}
-  {% endfor %}
-</div>
+{% for shelf in discover_shelves[shelves_above_genres:] %}
+{{ shelf_block(shelf, shelves_above_genres + loop.index) }}
 {% endfor %}
 
 <div style="text-align: center; padding: 2rem; background: var(--md-code-bg-color); border-radius: 12px; margin: 2.5rem auto;">
