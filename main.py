@@ -122,10 +122,9 @@ def download_portmaster_jsons(base_path):
         "device_info.json": f"{github_info}/device_info.json",
         "porters.json": f"{github_info}/porters.json",
         "runtimes_zips.json": f"{github_release}/runtimes_zips.json",
-        # featured_ports.json is NOT downloaded here anymore - it's now a
-        # manually curated file (see docs/assets/json/featured_ports.json)
-        # and re-downloading it on every build would overwrite that curation
-        # with upstream's version.
+        # The Discover shelves, published daily from discover_shelves.json
+        # (see discover_shelf_rows below).
+        "port_trends.json": f"{github_info}/port_trends.json",
     }
 
     success_count = 0
@@ -356,6 +355,97 @@ def load_latest_news(posts_dir, blog_dir="news", limit=3, authors=None):
 
     posts.sort(key=lambda p: p["date"], reverse=True)
     return posts[:limit]
+
+
+# ===== Discover shelves =====
+# What PortMaster shows on a device for each shelf in port_trends.json, in
+# "All" mode, the same as deviceShelves() in docs/javascripts/discover-shelves.js
+# (and hm_featured.discover_shelves in PortMaster-GUI). Change one, change the
+# others; tests/discover_shelves_test.py checks this one against the JS.
+SHELF_LENGTH = 20
+SHELF_MIN = 3
+SHELF_DATE_FIELDS = {"added": "date_added", "updated": "date_updated"}
+SHELF_RUNTIME_FILTERS = {
+    "godot": "godot", "frt": "godot", "mono": "mono", "rlvm": "rlvm", "solarus": "solarus",
+    "jdk11": "jre", "jre": "jre", "weston": "weston", "mesa": "mesa",
+}
+
+
+def shelf_filter_words(port):
+    attr = port.get("attr") if isinstance(port, dict) else None
+    attr = attr if isinstance(attr, dict) else {}
+    words = set()
+    runtimes = attr.get("runtime") or []
+    if isinstance(runtimes, str):
+        runtimes = [runtimes]
+    for key, word in SHELF_RUNTIME_FILTERS.items():
+        if any(isinstance(runtime, str) and key in runtime for runtime in runtimes):
+            words.add(word)
+    for genre in attr.get("genres") or []:
+        words.add(str(genre).casefold())
+    for porter in attr.get("porter") or []:
+        words.add(str(porter).casefold())
+    words.add("rtr" if attr.get("rtr") else "!rtr")
+    if attr.get("exp"):
+        words.add("exp")
+    return words
+
+
+def discover_shelf_rows(shelves, trend_numbers, ports):
+    """The shelves with enough ports to show: [{id, name, description, field, filters, ports}].
+
+    A ranked shelf (one with a "field") takes the best SHELF_LENGTH ports by
+    that number from port_trends.json, or for a date field by the port's own
+    date, newest first. A hand-made one ("ports") keeps its order. Either
+    keeps only the ports that exist and match its "filters", and is left out
+    with fewer than SHELF_MIN ports.
+    """
+    words = {}
+
+    def matches(name, filters):
+        if not isinstance(name, str) or name not in ports:
+            return False
+        if name not in words:
+            words[name] = shelf_filter_words(ports[name])
+        return all(str(f).casefold() in words[name] for f in filters)
+
+    rows = []
+    for shelf in shelves:
+        if not isinstance(shelf, dict):
+            continue
+        filters = shelf.get("filters") if isinstance(shelf.get("filters"), list) else []
+        field = shelf.get("field")
+        if isinstance(shelf.get("ports"), list):
+            keys = [name for name in shelf["ports"] if matches(name, filters)]
+        elif field in SHELF_DATE_FIELDS:
+            date_key = SHELF_DATE_FIELDS[field]
+            dated = []
+            for name, port in ports.items():
+                source = port.get("source") if isinstance(port.get("source"), dict) else {}
+                if source.get(date_key) and matches(name, filters):
+                    dated.append((str(source[date_key]), name))
+            dated.sort(key=lambda item: item[1])
+            dated.sort(key=lambda item: item[0], reverse=True)
+            keys = [name for _, name in dated[:SHELF_LENGTH]]
+        else:
+            scored = []
+            for name, numbers in trend_numbers.items():
+                value = numbers.get(field, 0) if isinstance(numbers, dict) else 0
+                if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 \
+                        and matches(name, filters):
+                    scored.append((-value, name))
+            scored.sort()
+            keys = [name for _, name in scored[:SHELF_LENGTH]]
+        if len(keys) >= SHELF_MIN:
+            rows.append({
+                "id": str(shelf.get("id") or ""),
+                "name": str(shelf.get("name") or ""),
+                "description": str(shelf.get("description") or ""),
+                "field": field if isinstance(field, str) else "",
+                "filters": [str(f).casefold() for f in filters],
+                "ports": keys,
+            })
+    return rows
 
 
 def define_env(env):
@@ -678,63 +768,21 @@ def define_env(env):
 
     env.variables["runtimes_zips"] = runtimes_zips
 
-    # Load featured ports (curated themes/genres for the games.md carousels)
-    featured_ports_path = base_path / "featured_ports.json"
-    featured_ports_raw = []
+    # The Discover rows: the shelves PortMaster-Info publishes in
+    # port_trends.json (made daily from discover_shelves.json, which the
+    # Discover Shelf Editor at tools/discover-shelves/ edits), shown the way
+    # PortMaster's own Discover screen shows them.
+    port_trends_path = base_path / "port_trends.json"
+    port_trends = {}
 
-    if featured_ports_path.exists():
-        with featured_ports_path.open(encoding="utf-8") as f:
-            featured_ports_raw = json.load(f)
+    if port_trends_path.exists():
+        with port_trends_path.open(encoding="utf-8") as f:
+            port_trends = json.load(f)
 
-    def build_featured_group(node):
-        """Turn a featured_ports.json leaf node into a group of ports that actually exist."""
-        group_ports = [key for key in node.get("ports", []) if key in merged_ports["ports"]]
-        return {
-            "name": node.get("name", ""),
-            "description": node.get("description", ""),
-            "ports": group_ports,
-        }
-
-    # Normalize both the flat (legacy) and category/children shapes into a single
-    # list of {name, description, groups: [...]}, dropping deprecated entries and
-    # groups that end up with no valid ports.
-    featured_categories = []
-    for node in featured_ports_raw:
-        if node.get("deprecated"):
-            continue
-
-        if node.get("type") == "category":
-            groups = []
-            for child in node.get("children", []):
-                if child.get("deprecated"):
-                    continue
-                group = build_featured_group(child)
-                if group["ports"]:
-                    groups.append(group)
-            if groups:
-                # A category like "Premium Games" can have 10+ sub-genre
-                # groups, which makes Discover feel like an endless wall of
-                # identical carousels. Cap how many show at once and rotate
-                # a random subset each build so it varies site rebuilds
-                # (hourly, per the CI cron) instead of always the same 4.
-                MAX_GROUPS_PER_CATEGORY = 4
-                if len(groups) > MAX_GROUPS_PER_CATEGORY:
-                    groups = random.sample(groups, MAX_GROUPS_PER_CATEGORY)
-                featured_categories.append({
-                    "name": node.get("name", ""),
-                    "description": node.get("description", ""),
-                    "groups": groups,
-                })
-        else:
-            group = build_featured_group(node)
-            if group["ports"]:
-                featured_categories.append({
-                    "name": node.get("name", ""),
-                    "description": node.get("description", ""),
-                    "groups": [group],
-                })
-
-    env.variables["featured_categories"] = featured_categories
+    trend_numbers = port_trends.get("ports") if isinstance(port_trends.get("ports"), dict) else {}
+    env.variables["discover_shelves"] = discover_shelf_rows(
+        port_trends.get("shelves") or [], trend_numbers, merged_ports["ports"])
+    env.variables["trend_numbers"] = trend_numbers
 
     # Pre-sort port keys for different sort orders
     port_keys = list(merged_ports["ports"].keys())
@@ -787,9 +835,8 @@ def define_env(env):
     # The banner only has room for five: .hero-main is locked to 21:9 while
     # .hero-sidebar is an uncapped column, so a sixth pill grows the sidebar
     # taller than the image beside it. Past that many images, draw a random
-    # five each build so the extras still get screen time - same trick as
-    # MAX_GROUPS_PER_CATEGORY above, and the hourly CI rebuild is what makes
-    # it rotate.
+    # five each build so the extras still get screen time; the scheduled
+    # rebuilds are what make it rotate.
     HERO_MAX_SLIDES = 5
     HERO_IMAGE_DIR = base_path.parent / "images" / "hero"
     HERO_IMAGE_EXTENSIONS = [".jpg", ".jpeg", ".png", ".webp"]
