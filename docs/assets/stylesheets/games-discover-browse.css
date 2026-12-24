@@ -42,6 +42,13 @@
   margin: 1rem 0;
 }
 
+/* A Discover shelf's description, under its title. */
+.carousel-section-desc {
+  margin: -0.3rem 0 0.5rem;
+  font-size: 0.8rem;
+  color: var(--md-default-fg-color--light);
+}
+
 /* Unified header row for every carousel (standalone or nested group):
    title + inline "See All" chevron on the left, prev/next arrows on the
    right - matches the Steam/Epic store reference layout. */

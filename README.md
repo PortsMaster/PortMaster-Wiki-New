@@ -119,8 +119,11 @@ The big banner on the Games page shows games picked from the images in
 - **Remove a game:** delete its image.
 - **More than five images:** five are picked at random on every build.
 
-The curated rows below the banner ("PortMaster Picks" and so on) come from
-`docs/assets/json/featured_ports.json`.
+The rows below the banner are PortMaster's Discover shelves, the same ones the
+Discover screen shows on a device. Change them with the
+[Discover Shelf Editor](https://portmaster.games/tools/discover-shelves/): it
+edits PortMaster-Info's `discover_shelves.json`, which PortMaster-Info publishes
+once a day in `port_trends.json`. The next build of the site picks them up.
 
 ### Change styling
 
@@ -153,7 +156,7 @@ mkdocs.yml                Site config: theme, nav menu, plugins, CSS list
 wrangler.jsonc            Cloudflare Worker config for the website
 worker/scheduled.js       Cron that triggers rebuilds (every 12h + after new port releases)
 workers/steam-api/        Separate Worker behind the Steam library check
-tests/                    discover_shelves_test.py (below)
+tests/                    discover_shelves_test.py, games_shelves_test.py (below)
 site/                     Build output (not committed)
 ```
 
@@ -169,6 +172,11 @@ mirrors `tools/port_trends.py` in PortMaster-Info: when either changes, run
 `python3 tests/discover_shelves_test.py PATH/TO/PortMaster-Info/tools/port_trends.py`
 (needs node), which runs both on the same shelves and reports any difference.
 
+The Games page shows the published shelves the way a device does:
+`discover_shelf_rows` in `main.py` mirrors `deviceShelves()` in that same file
+(and `hm_featured.discover_shelves` in PortMaster-GUI). When either changes, run
+`.venv/bin/python tests/games_shelves_test.py` (needs node).
+
 ## Where the data comes from
 
 `main.py` runs at the start of every build. On a full build it downloads the
@@ -178,7 +186,7 @@ port data into `docs/assets/json/`:
 |---|---|
 | `ports.json`, `runtimes_zips.json` | latest release of [PortMaster-New](https://github.com/PortsMaster/PortMaster-New) |
 | `ports-MV.json` | latest release of PortMaster-MV-New |
-| `port_stats.json`, `porters.json`, `device_info.json` | [PortMaster-Info](https://github.com/PortsMaster/PortMaster-Info) |
+| `port_stats.json`, `porters.json`, `device_info.json`, `port_trends.json` | [PortMaster-Info](https://github.com/PortsMaster/PortMaster-Info) |
 
 From those it generates the files the pages load in the browser:
 
@@ -191,7 +199,6 @@ hero slides, the latest news and so on.
 
 These files are edited by hand and never downloaded:
 
-- `featured_ports.json`: the curated game rows
 - `suggestions_new.json`: the Port Suggestions page
 - `screenshot_bars.json`: a cache the homepage mosaic uses
 
