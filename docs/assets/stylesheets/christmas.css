@@ -1,0 +1,43 @@
+/* Christmas look: snowflakes falling behind the page and a Santa hat on the
+   logo. Only applies while javascripts/christmas.js puts .christmas on <html>. */
+.christmas body {
+  --snow: rgba(255, 255, 255, 0.95);
+}
+
+.christmas body[data-md-color-scheme="dark"] {
+  --snow: rgba(255, 255, 255, 0.28);
+}
+
+/* One snow tile taller than the screen, so moving it down by exactly one
+   tile loops without a jump. The SVG is a mask, so --snow sets its colour. */
+.christmas body::before {
+  content: "";
+  position: fixed;
+  top: -480px;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-color: var(--snow);
+  -webkit-mask: url("../images/christmas/snow.svg") 0 0 / 480px 480px;
+  mask: url("../images/christmas/snow.svg") 0 0 / 480px 480px;
+  animation: christmas-snow 24s linear infinite;
+}
+
+/* Same size as assets/images/logo.png, with a hat drawn over the crane. */
+.christmas .md-logo img {
+  content: url("../images/christmas/logo.png");
+}
+
+@keyframes christmas-snow {
+  to { transform: translateY(480px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .christmas body::before { animation: none; }
+}
+
+@media print {
+  .christmas body::before { display: none; }
+}

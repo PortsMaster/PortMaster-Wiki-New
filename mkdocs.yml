@@ -94,6 +94,7 @@ extra_css:
   - assets/stylesheets/handhelds.css
   - assets/stylesheets/porter-tools.css
   - assets/stylesheets/skeleton.css
+  - assets/stylesheets/christmas.css
 plugins:
    - glightbox
    - search
@@ -125,6 +126,7 @@ extra:
 extra_javascript:
   - https://unpkg.com/tablesort@5.3.0/dist/tablesort.min.js
   - javascripts/tablesort.js
+  - javascripts/christmas.js
 nav:
   - Home: index.md
   - Games: games.md
